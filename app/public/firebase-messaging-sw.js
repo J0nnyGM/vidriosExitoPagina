@@ -1,6 +1,6 @@
 // EN app/firebase-messaging-sw.js
 
-const SW_VERSION = 'v20261211-003316'; // Versión del Service Worker (estampada automáticamente en npm run build)
+const SW_VERSION = 'v20261211-003822'; // Versión del Service Worker (estampada automáticamente en npm run build)
 const CACHE_NAME = `vidrios-exito-cache-${SW_VERSION}`;
 
 // Recursos principales para soporte offline (siempre priorizados desde red cuando hay conexión)

@@ -1,12 +1,52 @@
 # Dependencies
 node_modules/
+**/node_modules/
 
-# OS files
+# OS & OneDrive metadata
 .DS_Store
 Thumbs.db
-
-.git/
+Desktop.ini
 
 # IDE
 .vscode/
 .idea/
+**/.vscode/
+**/.idea/
+
+# Firebase cache & local debug logs
+.firebase/
+**/.firebase/
+.dataconnect/
+**/.dataconnect/
+*.log
+**/*.log
+firebase-debug.log*
+firestore-debug.log*
+ui-debug.log*
+
+# Environment & local secrets
+.env
+.env.*
+**/.env
+**/.env.*
+*.local
+!**/*.env.example
+
+# Recovery, backup & temporary files
+*.recovered
+*.bak
+*.orig
+*.tmp
+*.temp
+*viejo.js
+**/rebuild.js
+**/reconstruct.js
+**/recover.js
+
+# Coverage & runtime artifacts
+coverage/
+.nyc_output/
+pids/
+*.pid
+*.pid.lock
+*.tgz
