@@ -1,6 +1,6 @@
 // EN app/firebase-messaging-sw.js
 
-const SW_VERSION = 'v20261211-002414'; // Versión del Service Worker (estampada automáticamente en npm run build)
+const SW_VERSION = 'v20261211-003316'; // Versión del Service Worker (estampada automáticamente en npm run build)
 const CACHE_NAME = `vidrios-exito-cache-${SW_VERSION}`;
 
 // Recursos principales para soporte offline (siempre priorizados desde red cuando hay conexión)
@@ -127,7 +127,7 @@ self.addEventListener('notificationclick', function(event) {
         clients.matchAll({type: 'window', includeUncontrolled: true}).then(function(windowClients) {
             for (var i = 0; i < windowClients.length; i++) {
                 var client = windowClients[i];
-                if (client.url.includes('App') && 'focus' in client) {
+                if (client.url.toLowerCase().includes('/app') && 'focus' in client) {
                     return client.focus();
                 }
             }
@@ -145,8 +145,9 @@ function isSameOriginAppCodeOrShell(url) {
     const p = url.pathname;
     return (
         p === '/' ||
-        p.endsWith('/index.html') ||
+        p === '/app' ||
         p === '/app/' ||
+        p.endsWith('/index.html') ||
         p.endsWith('/manifest.json') ||
         p.endsWith('/css/output.css') ||
         p.includes('/js/app.js') ||

@@ -2,11 +2,12 @@
 <IfModule mod_expires.c>
     ExpiresActive On
     
-    # HTML, CSS y JS deben revalidarse siempre (0 segundos) para permitir actualizaciones
+    # HTML, CSS, JS y JSON de control deben revalidarse siempre (0 segundos)
     ExpiresByType text/html "access plus 0 seconds"
     ExpiresByType application/javascript "access plus 0 seconds"
     ExpiresByType text/javascript "access plus 0 seconds"
     ExpiresByType text/css "access plus 0 seconds"
+    ExpiresByType application/json "access plus 0 seconds"
     
     # Cache de Imágenes y Fuentes a largo plazo
     ExpiresByType image/gif "access plus 1 year"
@@ -26,8 +27,15 @@
         Header set Cache-Control "public, max-age=31536000, immutable"
     </FilesMatch>
     
-    # HTML, JS y CSS sin caché del navegador (el Service Worker gestionará su caché de forma óptima)
+    # HTML, JS y CSS sin caché del navegador (el Service Worker y version.json controlan actualizaciones)
     <FilesMatch "\.(html|js|css)$">
+        Header set Cache-Control "no-cache, no-store, must-revalidate"
+        Header set Pragma "no-cache"
+        Header set Expires "-1"
+    </FilesMatch>
+
+    # version.json y manifest.json sin caché HTTP en cPanel
+    <FilesMatch "^(version|manifest)\.json$">
         Header set Cache-Control "no-cache, no-store, must-revalidate"
         Header set Pragma "no-cache"
         Header set Expires "-1"
