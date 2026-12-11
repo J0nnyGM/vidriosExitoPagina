@@ -47,6 +47,14 @@ service firebase.storage {
       allow read: if isAuth();
       allow write: if isAuth() && isValidFile() && isValidSize();
     }
+    match /proyectos/{allPaths=**} {
+      allow read: if isAuth();
+      allow write: if isAuth() && isValidFile() && isValidSize();
+    }
+    match /projects/{allPaths=**} {
+      allow read: if isAuth();
+      allow write: if isAuth() && isValidFile() && isValidSize();
+    }
     match /blueprints/{allPaths=**} {
       allow read: if isAuth();
       allow write: if isAuth() && isValidFile() && isValidSize();
@@ -144,6 +152,15 @@ service firebase.storage {
     // 12.5) INCAPACIDADES (Evidencia de Incapacidades Médicas)
     // =========================================================
     match /incapacidades/{userId}/{fileName} {
+      allow read: if isAuth();
+      allow write: if isAuth() && isValidFile() && isValidSize();
+      allow delete: if isAuth();
+    }
+
+    // =========================================================
+    // 12.6) SOPORTES DE PERMISOS (Formato GH-FT-06)
+    // =========================================================
+    match /permission_supports/{userId}/{fileName} {
       allow read: if isAuth();
       allow write: if isAuth() && isValidFile() && isValidSize();
       allow delete: if isAuth();

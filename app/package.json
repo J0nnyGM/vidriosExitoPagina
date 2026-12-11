@@ -1,14 +1,29 @@
 {
-  "name": "app-frontend",
-  "version": "1.0.0",
-  "description": "Compilador de Tailwind CSS para la App",
-  "main": "index.js",
+  "name": "vidrios-exito-app",
+  "version": "1.1.0",
+  "description": "Sistema Organizador Vidrios Exito (Frontend public/ + Cloud Functions + Reglas Firebase)",
+  "private": true,
   "scripts": {
-    "build-css": "tailwindcss -i ./css/styles.css -o ./css/output.css --minify",
-    "watch-css": "tailwindcss -i ./css/styles.css -o ./css/output.css --watch"
+    "start": "node scripts/dev-server.js",
+    "dev": "node scripts/dev.js",
+    "build": "npm run build-css",
+    "build-css": "tailwindcss -i ./src/styles/styles.css -o ./public/css/output.css --minify",
+    "watch-css": "tailwindcss -i ./src/styles/styles.css -o ./public/css/output.css --watch",
+    "check": "node scripts/check-syntax.js",
+    "emulators": "firebase emulators:start",
+    "emulators:hosting": "firebase emulators:start --only hosting",
+    "deploy": "npm run build && firebase deploy",
+    "deploy:hosting": "npm run build && firebase deploy --only hosting",
+    "deploy:functions": "firebase deploy --only functions",
+    "deploy:rules": "firebase deploy --only firestore:rules,storage",
+    "functions:logs": "firebase functions:log"
   },
-  "keywords": [],
-  "author": "",
+  "keywords": [
+    "vidrios-exito",
+    "firebase",
+    "tailwindcss"
+  ],
+  "author": "Vidrios Exito",
   "license": "ISC",
   "devDependencies": {
     "@tailwindcss/aspect-ratio": "^0.4.2",

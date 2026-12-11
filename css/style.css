@@ -1,75 +1,161 @@
-style body {
-    font-family: 'Inter', sans-serif;
+:root {
+    --brand-navy: #0B1F3A;
+    --brand-blue: #1565C0;
+    --brand-amber: #F5B800;
 }
 
-.hero-bg {
-    background-image: url('https://images.pexels.com/photos/220769/pexels-photo-220769.jpeg?auto=compress&cs=tinysrgb&w=1260&h=750&dpr=1');
+html {
+    scroll-behavior: smooth;
 }
 
-.chart-container {
+body {
+    font-family: 'Inter', system-ui, -apple-system, sans-serif;
+    color: #1E293B;
+    background-color: #F8FAFC;
+    overflow-x: hidden;
+}
+
+h1, h2, h3, h4, .font-heading {
+    font-family: 'Plus Jakarta Sans', 'Inter', system-ui, sans-serif;
+}
+
+.navbar-glass {
+    background: rgba(255, 255, 255, 0.92);
+    backdrop-filter: blur(14px);
+    -webkit-backdrop-filter: blur(14px);
+    border-bottom: 1px solid rgba(226, 232, 240, 0.85);
+}
+
+.nav-link {
     position: relative;
-    height: 250px;
-    width: 100%;
-    max-width: 500px;
-    margin: auto;
+    transition: color 0.2s ease;
 }
 
-.logo-ticker-container .logo-ticker {
+.nav-link.active {
+    color: #1565C0;
+}
+
+.nav-link.active::after {
+    content: '';
+    position: absolute;
+    left: 0.75rem;
+    right: 0.75rem;
+    bottom: 0.2rem;
+    height: 2.5px;
+    background-color: #F5B800;
+    border-radius: 9999px;
+}
+
+.bg-arch-grid {
+    background-image:
+        linear-gradient(to right, rgba(15, 23, 42, 0.04) 1px, transparent 1px),
+        linear-gradient(to bottom, rgba(15, 23, 42, 0.04) 1px, transparent 1px);
+    background-size: 40px 40px;
+}
+
+.bg-arch-grid-dark {
+    background-image:
+        linear-gradient(to right, rgba(255, 255, 255, 0.05) 1px, transparent 1px),
+        linear-gradient(to bottom, rgba(255, 255, 255, 0.05) 1px, transparent 1px);
+    background-size: 48px 48px;
+}
+
+.page-section {
+    animation: pageFadeIn 0.28s ease-out;
+}
+
+@keyframes pageFadeIn {
+    from {
+        opacity: 0;
+        transform: translateY(8px);
+    }
+    to {
+        opacity: 1;
+        transform: translateY(0);
+    }
+}
+
+.modern-card {
+    transition: transform 0.25s cubic-bezier(0.22, 1, 0.36, 1), box-shadow 0.25s ease, border-color 0.25s ease;
+}
+
+.modern-card:hover {
+    transform: translateY(-4px);
+    box-shadow: 0 18px 32px -12px rgba(11, 31, 58, 0.14);
+}
+
+/* Client logos marquee */
+.logo-ticker-container {
+    mask-image: linear-gradient(to right, transparent, black 8%, black 92%, transparent);
+    -webkit-mask-image: linear-gradient(to right, transparent, black 8%, black 92%, transparent);
+}
+
+.logo-ticker {
     display: flex;
     align-items: center;
-    animation: ticker 80s linear infinite;
-}
-
-@keyframes ticker {
-    0% {
-        transform: translateX(0);
-    }
-
-    100% {
-        transform: translateX(-50%);
-    }
+    width: max-content;
+    animation: ticker 45s linear infinite;
 }
 
 .logo-ticker-container:hover .logo-ticker {
     animation-play-state: paused;
 }
 
-.client-logo img {
-    max-height: 64px;
+@keyframes ticker {
+    0% {
+        transform: translateX(0);
+    }
+    100% {
+        transform: translateX(-50%);
+    }
+}
+
+.client-logo-card img {
+    max-height: 46px;
+    max-width: 150px;
     width: auto;
     object-fit: contain;
-    filter: grayscale(100%);
-    opacity: 0.7;
-    transition: all 0.3s ease-in-out;
+    transition: transform 0.25s ease, filter 0.25s ease;
 }
 
-.client-logo:hover img {
-    filter: grayscale(0%);
-    opacity: 1;
-    transform: scale(1.1);
+.client-logo-card:hover img {
+    transform: scale(1.06);
 }
 
-.nav-link.active {
-    color: #2563eb;
-    border-bottom: 2px solid #2563eb;
+.chart-container {
+    position: relative;
+    height: 240px;
+    width: 100%;
+    max-width: 520px;
+    margin: 0 auto;
 }
 
-.spinner {
-    border: 4px solid rgba(0, 0, 0, 0.1);
-    width: 36px;
-    height: 36px;
-    border-radius: 50%;
-    border-left-color: #09f;
-    animation: spin 1s ease infinite;
+.perf-dot {
+    width: 10px;
+    height: 10px;
+    border-radius: 9999px;
 }
 
-@keyframes spin {
-    0% {
-        transform: rotate(0deg);
+.modal-backdrop {
+    animation: fadeIn 0.2s ease-out;
+}
+
+.modal-panel {
+    animation: scaleUp 0.22s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+@keyframes fadeIn {
+    from { opacity: 0; }
+    to { opacity: 1; }
+}
+
+@keyframes scaleUp {
+    from {
+        opacity: 0;
+        transform: scale(0.96) translateY(8px);
     }
-
-    100% {
-        transform: rotate(360deg);
+    to {
+        opacity: 1;
+        transform: scale(1) translateY(0);
     }
 }
-

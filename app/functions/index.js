@@ -35,6 +35,30 @@ async function getUserName(userId) {
         return "Usuario";
     }
 }
+
+/**
+ * Verifica que el usuario autenticado posea uno de los roles permitidos en `users/{uid}`.
+ * @param {object} request - Request de Cloud Function v2 onCall.
+ * @param {string[]} allowedRoles - Roles autorizados para invocar la función.
+ * @returns {Promise<object>} - Datos del documento de usuario autenticado.
+ */
+async function assertCallerRole(request, allowedRoles) {
+    if (!request.auth) {
+        throw new HttpsError('unauthenticated', 'La función debe ser llamada por un usuario autenticado.');
+    }
+    const userDoc = await db.doc(`users/${request.auth.uid}`).get();
+    if (!userDoc.exists) {
+        throw new HttpsError('permission-denied', 'Perfil de usuario no encontrado.');
+    }
+    const userData = userDoc.data() || {};
+    if (userData.disabled === true || userData.status === 'inactivo') {
+        throw new HttpsError('permission-denied', 'Cuenta de usuario inactiva.');
+    }
+    if (!allowedRoles.includes(userData.role)) {
+        throw new HttpsError('permission-denied', 'No tienes permisos suficientes para ejecutar esta acción.');
+    }
+    return userData;
+}
 // --- FIN DE NUEVA FUNCIÓN AUXILIAR ---
 
 // --- Lógica de cálculo (sin cambios) ---
@@ -727,7 +751,9 @@ const recalculateProductivityStats = async () => {
             globalStats.productivity.metrosAsignados += m2Asignados;
 
             const assigneeId = task.assigneeId;
-            const createdAt = task.createdAt.toDate();
+            const createdAt = (task.createdAt && typeof task.createdAt.toDate === 'function')
+                ? task.createdAt.toDate()
+                : new Date();
             const year = createdAt.getFullYear();
             const month = String(createdAt.getMonth() + 1).padStart(2, '0');
             const statDocId = `${assigneeId}/monthlyStats/${year}_${month}`;
@@ -916,9 +942,7 @@ exports.updateTaskStats = onDocumentWritten("tasks/{taskId}", async (event) => {
 });
 
 exports.runFullRecalculation = onCall(async (request) => {
-    if (!request.auth) {
-        throw new HttpsError('unauthenticated', 'Debe estar autenticado.');
-    }
+    await assertCallerRole(request, ['admin']);
 
     console.log("Iniciando recálculo completo (Manual)...");
 
@@ -1107,9 +1131,7 @@ exports.scheduledProjectRecalculation = onSchedule({
  * Cloud Function (callable) para crear un nuevo ítem y todos sus sub-ítems de forma atómica.
  */
 exports.createProjectItem = onCall(async (request) => {
-    if (!request.auth) {
-        throw new HttpsError('unauthenticated', 'La función debe ser llamada por un usuario autenticado.');
-    }
+    await assertCallerRole(request, ['admin', 'bodega', 'sst']);
     const data = request.data;
     const uid = request.auth.uid;
     if (!data.projectId || !data.name || !data.quantity || data.quantity <= 0) {
@@ -1186,9 +1208,7 @@ async function deleteDocumentAndSubcollections(docRef, batch) {
 }
 
 exports.deleteArchivedProject = onCall(async (request) => {
-    if (!request.auth) {
-        throw new HttpsError('unauthenticated', 'La función debe ser llamada por un usuario autenticado.');
-    }
+    await assertCallerRole(request, ['admin']);
     const projectId = request.data.projectId;
     if (!projectId) {
         throw new HttpsError('invalid-argument', 'Se requiere un ID de proyecto.');
@@ -1251,9 +1271,7 @@ exports.deleteArchivedProject = onCall(async (request) => {
  * Cloud Function (callable) para actualizar un ítem existente de forma segura.
  */
 exports.updateProjectItem = onCall(async (request) => {
-    if (!request.auth) {
-        throw new HttpsError('unauthenticated', 'La función debe ser llamada por un usuario autenticado.');
-    }
+    await assertCallerRole(request, ['admin', 'bodega', 'sst']);
     const { itemId, updatedData } = request.data;
     if (!itemId || !updatedData || !updatedData.name) {
         throw new HttpsError('invalid-argument', 'Faltan datos esenciales (itemId, updatedData).');
@@ -1287,9 +1305,7 @@ exports.updateProjectItem = onCall(async (request) => {
 
 // Esta es la nueva función que valida y descuenta el stock
 exports.deliverMaterial = onCall(async (request) => {
-    if (!request.auth) {
-        throw new HttpsError('unauthenticated', 'La función debe ser llamada por un usuario autenticado.');
-    }
+    await assertCallerRole(request, ['admin', 'bodega']);
 
     // 1. OBTENEMOS EL NUEVO PAYLOAD
     const { projectId, requestId, itemsToDeliver } = request.data;
@@ -1558,13 +1574,12 @@ exports.notifyOnNewTaskComment = onCall(async (request) => {
  * cuando se crea una nueva solicitud de material.
  */
 exports.notifyOnNewMaterialRequest = onDocumentWritten("projects/{projectId}/materialRequests/{requestId}", async (event) => {
-    const snapshot = event.data;
-    if (!snapshot) {
-        console.log("No data associated with the event");
-        return;
+    // onDocumentWritten entrega { before, after } en event.data
+    if (!event.data || !event.data.after || !event.data.after.exists || (event.data.before && event.data.before.exists)) {
+        return null;
     }
 
-    const requestData = snapshot.data();
+    const requestData = event.data.after.data();
     const projectId = event.params.projectId;
     // const requestId = event.params.requestId; // No lo usaremos para navegar por ahora
 
@@ -1793,9 +1808,7 @@ exports.notifyUnreadComment = onDocumentWritten("tasks/{taskId}/comments/{commen
  * ======================================================================
  */
 exports.migrateDataToSubcollections = onCall(async (request) => {
-    if (!request.auth) {
-        throw new HttpsError('unauthenticated', 'La función debe ser llamada por un usuario autenticado.');
-    }
+    await assertCallerRole(request, ['admin']);
 
     console.log("Iniciando migración de 'items' y 'subItems' a subcolecciones...");
 
@@ -1942,7 +1955,9 @@ exports.logTaskActivity = onDocumentWritten("tasks/{taskId}", async (event) => {
                 };
 
                 // 2. Preparar decremento de Empleado (del mes en que se creó)
-                const createdAt = beforeData.createdAt.toDate(); // 'createdAt' es un Timestamp
+                const createdAt = (beforeData.createdAt && typeof beforeData.createdAt.toDate === 'function')
+                    ? beforeData.createdAt.toDate()
+                    : new Date();
                 const year = createdAt.getFullYear();
                 const month = String(createdAt.getMonth() + 1).padStart(2, '0');
                 const statDocId = `${year}_${month}`;
@@ -2264,7 +2279,6 @@ exports.checkLateEntriesWarning = onSchedule({
 
         if (pendingCount > 0) {
             await notificationsBatch.commit();
-            await Promise.all(messagingPromises);
         }
 
         console.log(`Advertencia 8:25 AM completada. ${pendingCount} usuarios notificados.`);

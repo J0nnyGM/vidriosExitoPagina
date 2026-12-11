@@ -7,27 +7,36 @@ service cloud.firestore {
       return request.auth != null;
     }
 
+    function currentUserData() {
+      return get(/databases/$(database)/documents/users/$(request.auth.uid)).data;
+    }
+
     // Rol básico: Admin
     function isAdmin() {
-      return isAuth() && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'admin';
+      return isAuth() && currentUserData().role == 'admin';
     }
 
     // Rol extendido: Admin o Nómina
     function isNominaOrAdmin() {
-      let role = get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role;
+      let role = currentUserData().role;
       return isAuth() && (role == 'admin' || role == 'nomina');
     }
     
     // Rol extendido: Admin o Bodega
     function isBodegaOrAdmin() {
-      let role = get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role;
+      let role = currentUserData().role;
       return isAuth() && (role == 'admin' || role == 'bodega');
     }
 
     // Rol extendido: Admin o SST (Seguridad y Salud en el Trabajo)
     function isSstOrAdmin() {
-      let role = get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role;
+      let role = currentUserData().role;
       return isAuth() && (role == 'admin' || role == 'sst');
+    }
+
+    // Permiso personalizado explícito
+    function hasCustomShow(modKey) {
+      return isAuth() && currentUserData().get('customPermissions', {}).get(modKey, '') == 'show';
     }
 
     // =========================================================
@@ -43,31 +52,51 @@ service cloud.firestore {
 
     // --- USUARIOS (Perfiles) ---
     match /users/{userId} {
-      allow create: if isAuth(); 
-      allow delete: if isNominaOrAdmin();
+      // Un nuevo usuario solo puede registrarse como operario pendiente; admin puede crear libremente
+      allow create: if isAdmin() || (
+        isAuth() && request.auth.uid == userId
+        && request.resource.data.role == 'operario'
+        && request.resource.data.status == 'pending'
+      );
+      allow delete: if isAdmin();
       
-      // Permitir editar perfil si es Admin, Nómina, SST o el mismo usuario (con restricciones)
-      allow update: if isNominaOrAdmin() || isSstOrAdmin()
-                    || (request.auth.uid == userId && 
-                        !request.resource.data.diff(resource.data).affectedKeys().hasAny(['role', 'salarioBasico', 'status']));
+      // Admin edita todo; Nómina no puede escalar roles/permisos; SST no toca salarios/roles/permisos; usuario propio no toca campos protegidos
+      allow update: if isAdmin()
+                    || (isNominaOrAdmin() &&
+                        !request.resource.data.diff(resource.data).affectedKeys().hasAny(['role', 'customPermissions']))
+                    || (isSstOrAdmin() &&
+                        !request.resource.data.diff(resource.data).affectedKeys().hasAny(['role', 'customPermissions', 'salarioBasico', 'rodamiento', 'deduccionSobreMinimo', 'commissionLevel']))
+                    || (isAuth() && request.auth.uid == userId &&
+                        !request.resource.data.diff(resource.data).affectedKeys().hasAny(['role', 'customPermissions', 'salarioBasico', 'rodamiento', 'deduccionSobreMinimo', 'commissionLevel', 'status', 'contractEndDate']));
       
       // Subcolecciones de usuarios
-      match /loans/{loanId} { allow write: if isAuth(); }
+      match /loans/{loanId} {
+        allow create: if isNominaOrAdmin() || (
+          isAuth() && request.auth.uid == userId && request.resource.data.status == 'pending'
+        );
+        allow update, delete: if isNominaOrAdmin();
+      }
       match /paymentHistory/{paymentId} { allow write: if isNominaOrAdmin(); }
-      match /daily_reports/{reportId} { allow write: if request.auth.uid == userId || isAdmin(); }
-      match /attendance_reports/{reportId} { allow write: if request.auth.uid == userId || isAdmin(); }
-      match /dotacionAsignada/{docId} { allow write: if isBodegaOrAdmin(); }
-      match /profileHistory/{historyId} { allow write: if isAuth(); }
+      match /daily_reports/{reportId} { allow write: if (isAuth() && request.auth.uid == userId) || isAdmin(); }
+      match /attendance_reports/{reportId} { allow write: if (isAuth() && request.auth.uid == userId) || isAdmin(); }
+      match /dotacionAsignada/{docId} { allow write: if isBodegaOrAdmin() || hasCustomShow('dotacion'); }
+      match /profileHistory/{historyId} { allow create: if isAuth(); allow update, delete: if isAdmin(); }
+      match /incapacidades/{incapacidadId} { allow write: if (isAuth() && request.auth.uid == userId) || isSstOrAdmin() || isNominaOrAdmin(); }
 
       match /expedientes/{docId} {
-         allow write: if request.auth.uid == userId || isNominaOrAdmin() || isSstOrAdmin();
+         allow write: if (isAuth() && request.auth.uid == userId) || isNominaOrAdmin() || isSstOrAdmin();
       }
       match /documents/{docId} {
-         allow write: if request.auth.uid == userId || isNominaOrAdmin() || isSstOrAdmin();
+         allow write: if (isAuth() && request.auth.uid == userId) || isNominaOrAdmin() || isSstOrAdmin();
       }
     }
 
-    // --- ESTADÍSTICAS DE EMPLEADOS (NUEVO - CRÍTICO PARA TAREAS) ---
+    // --- ASISTENCIA LEGACY (Raíz) ---
+    match /attendance_reports/{reportId} {
+      allow write: if isAuth();
+    }
+
+    // --- ESTADÍSTICAS DE EMPLEADOS (CRÍTICO PARA TAREAS Y NÓMINA) ---
     match /employeeStats/{userId}/{document=**} {
        allow write: if isAuth();
     }
@@ -79,43 +108,47 @@ service cloud.firestore {
 
     // --- PROYECTOS ---
     match /projects/{projectId} {
-      allow create: if isNominaOrAdmin();
+      allow create: if isNominaOrAdmin() || hasCustomShow('proyectos');
       allow delete: if isAdmin();
       allow update: if isAuth();
 
-      match /cortes/{corteId} { allow write: if isNominaOrAdmin(); }
-      match /payments/{paymentId} { allow write: if isNominaOrAdmin(); }
+      match /cortes/{corteId} { allow write: if isNominaOrAdmin() || hasCustomShow('proyectos'); }
+      match /payments/{paymentId} { allow write: if isNominaOrAdmin() || hasCustomShow('cartera') || hasCustomShow('proyectos'); }
       // SubItems, MaterialRequests, etc.
       match /{subcol}/{doc=**} { allow write: if isAuth(); }
     }
     
     // --- COTIZACIONES ---
     match /cotizaciones/{cotizacionId} {
-       allow write: if isAuth();
+       allow write: if isAdmin() || hasCustomShow('cotizaciones');
        
-       // Permitir escribir en la subcolección 'historial' (donde se guardan las versiones anteriores)
        match /historial/{historyId} {
-          allow write: if isAuth();
+          allow write: if isAdmin() || hasCustomShow('cotizaciones');
        }
     }
     
     // --- INVENTARIO (Materiales) ---
     match /materialCatalog/{materialId} { 
-      allow write: if isBodegaOrAdmin(); 
+      allow write: if isBodegaOrAdmin() || hasCustomShow('catalog'); 
 
       match /stockBatches/{batchId} {
-         allow write: if isBodegaOrAdmin();
+         allow write: if isBodegaOrAdmin() || hasCustomShow('catalog');
       }
       match /remnantStock/{remnantId} {
-         allow write: if isBodegaOrAdmin();
+         allow write: if isBodegaOrAdmin() || hasCustomShow('catalog');
       }
+    }
+
+    // --- INVENTARIO DE LÁMINAS DE VIDRIO (Despiece 2D) ---
+    match /vidrio_laminas/{laminaId} {
+      allow write: if isBodegaOrAdmin() || hasCustomShow('despiece');
     }
 
     // --- INVENTARIO (Herramientas) ---
     match /tools/{toolId} { 
-      allow write: if isBodegaOrAdmin(); 
+      allow write: if isBodegaOrAdmin() || hasCustomShow('herramienta'); 
       match /history/{historyId} {
-         allow write: if isBodegaOrAdmin();
+         allow write: if isBodegaOrAdmin() || hasCustomShow('herramienta');
       }
     }
     
@@ -126,15 +159,25 @@ service cloud.firestore {
 
     // --- DOTACIÓN ---
     match /dotacionCatalog/{itemId} { 
-      allow write: if isBodegaOrAdmin(); 
+      allow write: if isBodegaOrAdmin() || hasCustomShow('dotacion'); 
     }
     match /dotacionHistory/{historyId} {
-      allow write: if isBodegaOrAdmin(); 
+      allow write: if isBodegaOrAdmin() || hasCustomShow('dotacion'); 
     }
     
     // --- PROVEEDORES Y COMPRAS ---
-    match /suppliers/{supplierId} { allow write: if isBodegaOrAdmin(); }
-    match /purchaseOrders/{poId} { allow write: if isBodegaOrAdmin(); }
+    match /suppliers/{supplierId} {
+      allow write: if isBodegaOrAdmin() || isNominaOrAdmin() || hasCustomShow('proveedores');
+      match /payments/{paymentId} {
+        allow write: if isBodegaOrAdmin() || isNominaOrAdmin() || hasCustomShow('proveedores') || hasCustomShow('cartera');
+      }
+    }
+    match /purchaseOrders/{poId} {
+      allow write: if isBodegaOrAdmin() || isNominaOrAdmin() || hasCustomShow('compras') || hasCustomShow('cartera');
+      match /payments/{paymentId} {
+        allow write: if isBodegaOrAdmin() || isNominaOrAdmin() || hasCustomShow('compras') || hasCustomShow('cartera');
+      }
+    }
     
     // --- TAREAS ---
     match /tasks/{taskId} { 
@@ -160,12 +203,28 @@ service cloud.firestore {
     
     // --- DOCUMENTACIÓN GENERAL (SST) ---
     match /company_documents/{docId} {
-      allow write: if isSstOrAdmin();
+      allow write: if isSstOrAdmin() || isNominaOrAdmin() || hasCustomShow('empleados');
     }
     
     // --- HISTORIAL DE DESPIECE 2D ---
     match /despiece2d_history/{docId} {
+      allow write: if isBodegaOrAdmin() || hasCustomShow('despiece');
+    }
+
+    // --- PROGRAMACIÓN DE OBRAS Y CUADRILLAS ---
+    match /work_schedules/{scheduleDate} {
       allow write: if isAdmin();
+    }
+
+    // --- SOLICITUD DE PERMISOS Y LICENCIAS (GH-FT-06) ---
+    match /permission_requests/{permitId} {
+      allow create: if isSstOrAdmin() || (
+        isAuth()
+        && request.resource.data.userId == request.auth.uid
+        && request.resource.data.status == 'pending'
+      );
+      allow update: if isSstOrAdmin();
+      allow delete: if isAdmin();
     }
     
   }
