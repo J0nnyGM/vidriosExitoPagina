@@ -1,5 +1,6 @@
 # Mapea https://vidriosexito.com/app/* hacia app/public/* cuando el repositorio se aloja completo en cPanel
-Options -Indexes
+DirectoryIndex public/index.html index.html
+Options +SymLinksIfOwnerMatch -Indexes
 
 <IfModule mod_rewrite.c>
     RewriteEngine On
@@ -8,10 +9,8 @@ Options -Indexes
     RewriteRule ^(functions|scripts|src|node_modules)(/|$) - [F,L,NC]
     RewriteRule ^(package(-lock)?\.json|firebase\.json|firestore\.rules|storage\.rules|tailwind\.config\.js|\.firebaserc|README\.md)$ - [F,L,NC]
 
-    # Servir el punto de entrada de la PWA manteniendo la URL /app/
-    RewriteRule ^$ public/index.html [L]
-
-    # Evitar bucle si ya apunta a public/
+    # Evitar bucle si ya apunta a public/ o si el recurso existe directamente
     RewriteCond %{REQUEST_URI} !/public(/|$)
+    RewriteCond %{REQUEST_FILENAME} !-f
     RewriteRule ^(.+)$ public/$1 [L]
 </IfModule>
