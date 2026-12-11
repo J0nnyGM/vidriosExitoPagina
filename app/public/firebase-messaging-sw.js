@@ -1,9 +1,9 @@
 // EN app/firebase-messaging-sw.js
 
-const SW_VERSION = 'v1.4.1  '; // Versión del Service Worker para forzar actualizaciones y evitar cachés obsoletas
+const SW_VERSION = 'v20261211-002414'; // Versión del Service Worker (estampada automáticamente en npm run build)
 const CACHE_NAME = `vidrios-exito-cache-${SW_VERSION}`;
 
-// Recursos principales que se descargan inmediatamente en la instalación para carga instantánea
+// Recursos principales para soporte offline (siempre priorizados desde red cuando hay conexión)
 const PRECACHE_ASSETS = [
     './',
     './index.html',
@@ -35,6 +35,7 @@ const PRECACHE_ASSETS = [
     './js/modules/herramientas.js',
     './js/modules/informes.js',
     './js/modules/ingresopersonal.js',
+    './js/modules/liquidaciones.js',
     './js/modules/permisos.js',
     './js/modules/programacion.js',
     './js/modules/proveedores.js',
@@ -63,24 +64,21 @@ const PRECACHE_ASSETS = [
 importScripts('https://www.gstatic.com/firebasejs/9.23.0/firebase-app-compat.js');
 importScripts('https://www.gstatic.com/firebasejs/9.23.0/firebase-messaging-compat.js');
 
-// Evento de Instalación: Fuerza al Service Worker a activarse inmediatamente y precarga recursos
+// Evento de Instalación: Fuerza al Service Worker a activarse inmediatamente y precarga recursos sin caché HTTP previa
 self.addEventListener('install', (event) => {
     console.log(`[Service Worker] Instalando versión: ${SW_VERSION}`);
     event.waitUntil(
         caches.open(CACHE_NAME)
             .then(async (cache) => {
                 console.log('[Service Worker] Precachando recursos principales...');
-                // Intentamos precachar en lote; si falla, precachamos uno por uno para guardar los disponibles
-                try {
-                    await cache.addAll(PRECACHE_ASSETS);
-                } catch (e) {
-                    console.warn('[Service Worker] Error en precarga masiva, reintentando de forma individual:', e);
-                    for (const asset of PRECACHE_ASSETS) {
-                        try {
-                            await cache.add(asset);
-                        } catch (singleErr) {
-                            console.error(`[Service Worker] Falló precarga de: ${asset}`, singleErr);
-                        }
+                for (const asset of PRECACHE_ASSETS) {
+                    try {
+                        const req = asset.startsWith('./')
+                            ? new Request(asset, { cache: 'no-store' })
+                            : asset;
+                        await cache.add(req);
+                    } catch (singleErr) {
+                        console.warn(`[Service Worker] Falló precarga de: ${asset}`, singleErr);
                     }
                 }
             })
@@ -138,47 +136,84 @@ self.addEventListener('notificationclick', function(event) {
     );
 });
 
-// --- 2. OPTIMIZACIÓN DE CACHÉ DE ARCHIVOS ESTÁTICOS ---
-// Usamos una estrategia Stale-While-Revalidate para archivos estáticos
-// para lograr una carga casi instantánea en dispositivos móviles,
-// mientras que las APIs dinámicas (Firestore, Auth, Functions) se saltan la caché.
+// --- 2. ESTRATEGIA NETWORK-FIRST PARA CÓDIGO DE LA APP Y CACHÉ PARA ESTÁTICOS PESADOS ---
+// Todo el código propio (HTML, output.css, app.js, core, modules, ui) va SIEMPRE primero a red con `cache: 'no-store'`
+// para obligar a cargar la última versión en cada dispositivo, usando caché solo si está sin conexión.
+
+function isSameOriginAppCodeOrShell(url) {
+    if (url.origin !== location.origin) return false;
+    const p = url.pathname;
+    return (
+        p === '/' ||
+        p.endsWith('/index.html') ||
+        p === '/app/' ||
+        p.endsWith('/manifest.json') ||
+        p.endsWith('/css/output.css') ||
+        p.includes('/js/app.js') ||
+        p.includes('/js/core/') ||
+        p.includes('/js/modules/') ||
+        p.includes('/js/ui/')
+    );
+}
 
 self.addEventListener('fetch', (event) => {
     if (event.request.method !== 'GET') return;
+    if (event.request.cache === 'only-if-cached' && event.request.mode !== 'same-origin') return;
 
     try {
         const url = new URL(event.request.url);
-
-        // Ignorar esquemas no soportados por Cache Storage (como chrome-extension://, data:, blob:)
         if (url.protocol !== 'http:' && url.protocol !== 'https:') return;
 
-        // Excluir llamadas de Firebase Auth, Firestore, Cloud Functions y otros endpoints de base de datos
+        // Nunca interceptar llamadas dinámicas, Service Worker ni version.json
         if (
             url.hostname.includes('firestore.googleapis.com') ||
             url.hostname.includes('identitytoolkit.googleapis.com') ||
             url.hostname.includes('securetoken.googleapis.com') ||
             url.pathname.includes('/__/auth/') ||
-            url.pathname.includes('firebase-messaging-sw.js')
+            url.pathname.includes('firebase-messaging-sw.js') ||
+            url.pathname.endsWith('/version.json')
         ) {
             return;
         }
 
-        // Interceptar archivos estáticos: HTML, CSS, JS, fuentes, imágenes, CDNs
-        const isStaticAsset = 
-            url.pathname.endsWith('.html') || 
-            url.pathname.endsWith('.css') || 
-            url.pathname.endsWith('.js') || 
-            url.pathname.endsWith('.png') || 
-            url.pathname.endsWith('.jpg') || 
-            url.pathname.endsWith('.jpeg') || 
-            url.pathname.endsWith('.svg') || 
-            url.pathname.endsWith('.ico') || 
-            url.pathname.endsWith('.json') || // manifest.json
-            url.pathname.endsWith('.woff') || 
-            url.pathname.endsWith('.woff2') || 
-            url.pathname.endsWith('.ttf') || 
-            url.pathname.includes('/css/') ||
-            url.pathname.includes('/js/') ||
+        // 1) Código y shell de la app -> NETWORK-FIRST (cache: 'no-store')
+        if (isSameOriginAppCodeOrShell(url)) {
+            event.respondWith(
+                caches.open(CACHE_NAME).then(async (cache) => {
+                    const networkReq = new Request(event.request.url, {
+                        method: 'GET',
+                        cache: 'no-store',
+                        credentials: 'same-origin',
+                        redirect: 'follow'
+                    });
+                    try {
+                        const networkResponse = await fetch(networkReq);
+                        if (networkResponse && networkResponse.status === 200) {
+                            cache.put(event.request, networkResponse.clone());
+                        }
+                        return networkResponse;
+                    } catch (err) {
+                        const offlineFallback = await cache.match(event.request, { ignoreSearch: true });
+                        if (offlineFallback) return offlineFallback;
+                        throw err;
+                    }
+                })
+            );
+            return;
+        }
+
+        // 2) Recursos pesados inmutables (modelos FaceAPI, vendor, fuentes, imágenes, CDNs) -> Stale-While-Revalidate
+        const isImmutableOrStatic =
+            url.pathname.endsWith('.css') ||
+            url.pathname.endsWith('.js') ||
+            url.pathname.endsWith('.png') ||
+            url.pathname.endsWith('.jpg') ||
+            url.pathname.endsWith('.jpeg') ||
+            url.pathname.endsWith('.svg') ||
+            url.pathname.endsWith('.ico') ||
+            url.pathname.endsWith('.woff') ||
+            url.pathname.endsWith('.woff2') ||
+            url.pathname.endsWith('.ttf') ||
             url.pathname.includes('/recursos/') ||
             url.pathname.includes('/models/') ||
             url.hostname.includes('cdn.jsdelivr.net') ||
@@ -188,44 +223,17 @@ self.addEventListener('fetch', (event) => {
             url.hostname.includes('fonts.gstatic.com') ||
             url.hostname.includes('images.unsplash.com');
 
-        const isAppPath = 
-            url.pathname === '/' || 
-            url.pathname === '/index.html' || 
-            url.pathname === '/app/' || 
-            url.pathname === '/app/index.html';
-
-        if (isStaticAsset || isAppPath) {
+        if (isImmutableOrStatic) {
             event.respondWith(
                 caches.open(CACHE_NAME).then((cache) => {
                     return cache.match(event.request).then((cachedResponse) => {
-                        // Construir la petición de red. Si es un archivo JS/CSS propio de nuestra app,
-                        // le agregamos un parámetro de consulta de versión para evadir la caché HTTP de cPanel.
-                        let fetchRequest = event.request;
-                        if (url.origin === location.origin && 
-                            !url.pathname.includes('firebase-messaging-sw.js') &&
-                            (url.pathname.endsWith('.js') || url.pathname.endsWith('.css'))
-                        ) {
-                            const newUrl = new URL(event.request.url);
-                            newUrl.searchParams.set('sw-bypass', SW_VERSION);
-                            fetchRequest = new Request(newUrl.toString(), {
-                                method: event.request.method,
-                                headers: event.request.headers,
-                                credentials: event.request.credentials,
-                                mode: event.request.mode === 'navigate' ? 'same-origin' : event.request.mode,
-                                redirect: event.request.redirect
-                            });
-                        }
-
-                        const fetchPromise = fetch(fetchRequest).then((networkResponse) => {
-                            if (networkResponse.status === 200) {
+                        const fetchPromise = fetch(event.request).then((networkResponse) => {
+                            if (networkResponse && networkResponse.status === 200) {
                                 cache.put(event.request, networkResponse.clone());
                             }
                             return networkResponse;
-                        }).catch((err) => {
-                            console.warn('[Service Worker] Falló red al actualizar caché:', err);
-                        });
-                        
-                        // Retornar la versión en caché inmediatamente si existe, si no esperar a la red
+                        }).catch(() => cachedResponse);
+
                         return cachedResponse || fetchPromise;
                     });
                 })
@@ -236,18 +244,31 @@ self.addEventListener('fetch', (event) => {
     }
 });
 
-// Evento de Activación: Se encarga de purgar por completo cualquier caché antigua de archivos y reclamar control
+// Mensajes desde app.js para activar de inmediato o purgar cachés bajo demanda
+self.addEventListener('message', (event) => {
+    const type = event.data?.type;
+    if (type === 'SKIP_WAITING') {
+        self.skipWaiting();
+    } else if (type === 'PURGE_CACHES') {
+        event.waitUntil(
+            caches.keys().then((keys) => Promise.all(keys.map((k) => caches.delete(k))))
+        );
+    }
+});
+
+// Evento de Activación: Purga cachés obsoletas y toma el control inmediato dentro de waitUntil
 self.addEventListener('activate', (event) => {
     console.log(`[Service Worker] Activando versión: ${SW_VERSION}`);
     event.waitUntil(
-        caches.keys().then((keyList) => {
-            return Promise.all(keyList.map((key) => {
-                if (key !== CACHE_NAME) {
-                    console.log('[Service Worker] Purgando caché de archivos antigua para liberar espacio:', key);
-                    return caches.delete(key);
-                }
-            }));
-        })
+        caches.keys()
+            .then((keyList) => Promise.all(
+                keyList.map((key) => {
+                    if (key !== CACHE_NAME) {
+                        console.log('[Service Worker] Purgando caché obsoleta:', key);
+                        return caches.delete(key);
+                    }
+                })
+            ))
+            .then(() => self.clients.claim())
     );
-    self.clients.claim();
 });

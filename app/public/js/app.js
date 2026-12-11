@@ -955,9 +955,25 @@ onAuthStateChanged(auth, async (user) => {
     }
 });
 
-window.forceApplicationHardReset = async function() {
-    console.log('[App] Iniciando hard reset de la aplicación...');
-    
+const APP_VERSION_RELOAD_KEY = 'vidrios_version_reload';
+
+export function shouldTriggerVersionReload({ clientVersion = '', serverVersion = '', lastReloadedVersion = '' } = {}) {
+    const clientV = String(clientVersion || '').trim();
+    const serverV = String(serverVersion || '').trim();
+    const lastV = String(lastReloadedVersion || '').trim();
+    if (!clientV || !serverV) return false;
+    if (clientV === serverV) return false;
+    if (lastV === serverV) return false;
+    return true;
+}
+
+window.forceApplicationHardReset = async function(resetOpts = {}) {
+    const preserveStorage = Boolean(resetOpts?.preserveStorage);
+    const keepSwRegistration = Boolean(resetOpts?.keepSwRegistration);
+    const targetVersion = String(resetOpts?.targetVersion || '').trim();
+
+    console.log('[App] Iniciando actualización forzada de la aplicación...');
+
     // 1. Mostrar pantalla de actualización visible
     const loadingOverlay = document.getElementById('loading-overlay');
     if (loadingOverlay) {
@@ -965,13 +981,17 @@ window.forceApplicationHardReset = async function() {
             <div class="flex flex-col items-center justify-center p-6 text-center">
                 <div class="loader mb-6"></div>
                 <h3 class="text-xl font-bold text-slate-800 mb-2">Instalando nueva versión...</h3>
-                <p class="text-sm text-slate-500 max-w-sm">Limpiando la caché y reconstruyendo los datos locales para asegurar un rendimiento óptimo.</p>
+                <p class="text-sm text-slate-500 max-w-sm">Limpiando la caché y cargando los archivos más recientes para asegurar un funcionamiento óptimo.</p>
             </div>
         `;
         loadingOverlay.classList.remove('hidden');
     }
 
     try {
+        if (targetVersion) {
+            try { sessionStorage.setItem(APP_VERSION_RELOAD_KEY, targetVersion); } catch (_) {}
+        }
+
         // 2. Limpiar todos los cachés del navegador (Cache Storage)
         if ('caches' in window) {
             const cacheNames = await caches.keys();
@@ -979,74 +999,151 @@ window.forceApplicationHardReset = async function() {
             console.log('[App] Todos los Cache Storage han sido purgados.');
         }
 
-        // 3. Eliminar Service Workers antiguos
+        // 3. Actualizar o desregistrar Service Workers según corresponda
         if ('serviceWorker' in navigator) {
             const registrations = await navigator.serviceWorker.getRegistrations();
-            await Promise.all(registrations.map(r => r.unregister()));
-            console.log('[App] Todos los Service Workers han sido desregistrados.');
+            if (keepSwRegistration) {
+                await Promise.all(registrations.map(async (r) => {
+                    try { r.waiting?.postMessage({ type: 'SKIP_WAITING' }); } catch (_) {}
+                    try { r.active?.postMessage({ type: 'PURGE_CACHES' }); } catch (_) {}
+                    try { await r.update(); } catch (_) {}
+                }));
+            } else {
+                await Promise.all(registrations.map(r => r.unregister()));
+                console.log('[App] Todos los Service Workers han sido desregistrados.');
+            }
         }
 
-        // 4. Limpiar LocalStorage y SessionStorage
-        localStorage.clear();
-        sessionStorage.clear();
-        console.log('[App] LocalStorage y SessionStorage han sido vaciados.');
+        // 4. Limpiar almacenamiento local solo en hard reset manual completo
+        if (!preserveStorage) {
+            localStorage.clear();
+            sessionStorage.clear();
+            if (targetVersion) {
+                try { sessionStorage.setItem(APP_VERSION_RELOAD_KEY, targetVersion); } catch (_) {}
+            }
+            console.log('[App] LocalStorage y SessionStorage han sido vaciados.');
+        }
 
-        // 5. Pequeña espera visual y recarga dura de la página
+        // 5. Sobrescribir la entrada HTTP del documento raíz antes de recargar
+        await Promise.allSettled([
+            fetch('./', { cache: 'reload', credentials: 'same-origin' }),
+            fetch('./index.html', { cache: 'reload', credentials: 'same-origin' })
+        ]);
+
+        // 6. Recarga limpia de la aplicación
         setTimeout(() => {
-            window.location.reload(true);
-        }, 1200);
+            window.location.reload();
+        }, 450);
 
     } catch (error) {
-        console.error('[App] Error durante el hard reset:', error);
-        // Recargar de todos modos
-        window.location.reload(true);
+        console.error('[App] Error durante la actualización forzada:', error);
+        window.location.reload();
     }
 };
 
+let activeSwRegistration = null;
+let lastVersionCheckMs = 0;
+let versionCheckInFlight = false;
+
+async function checkForAppUpdate(force = false) {
+    const now = Date.now();
+    if (versionCheckInFlight) return;
+    if (!force && now - lastVersionCheckMs < 20000) return;
+    lastVersionCheckMs = now;
+    versionCheckInFlight = true;
+
+    try {
+        if (activeSwRegistration) {
+            activeSwRegistration.update().catch(() => {});
+        }
+
+        const clientVersion = document.querySelector('meta[name="app-version"]')?.getAttribute('content') || '';
+        const res = await fetch(`./version.json?t=${now}`, {
+            cache: 'no-store',
+            credentials: 'same-origin'
+        });
+        if (!res.ok) return;
+
+        const payload = await res.json();
+        const serverVersion = payload?.version || '';
+        let lastReloadedVersion = '';
+        try { lastReloadedVersion = sessionStorage.getItem(APP_VERSION_RELOAD_KEY) || ''; } catch (_) {}
+
+        if (shouldTriggerVersionReload({ clientVersion, serverVersion, lastReloadedVersion })) {
+            console.log(`[App] Nueva versión detectada en servidor (${serverVersion} != ${clientVersion}). Actualizando...`);
+            await window.forceApplicationHardReset({
+                preserveStorage: true,
+                keepSwRegistration: true,
+                targetVersion: serverVersion
+            });
+        }
+    } catch (_) {
+        // Sin conexión o dev sin version.json: continuar sin interrumpir al usuario
+    } finally {
+        versionCheckInFlight = false;
+    }
+}
+
 document.addEventListener('DOMContentLoaded', () => {
-    // Registrar Service Worker para PWA (Aspecto nativo de aplicación y carga instantánea)
+    // Registrar Service Worker para PWA con validación estricta de red (updateViaCache: 'none')
     if ('serviceWorker' in navigator) {
-        // Recargar automáticamente la aplicación para aplicar actualizaciones en caliente
         let refreshing = false;
         navigator.serviceWorker.addEventListener('controllerchange', () => {
             if (!refreshing) {
                 refreshing = true;
-                console.log('[App] Detectado nuevo Service Worker. Recargando para aplicar cambios...');
+                console.log('[App] Detectado nuevo Service Worker activo. Recargando...');
                 window.location.reload();
             }
         });
 
         const registerSW = () => {
-            navigator.serviceWorker.register('./firebase-messaging-sw.js')
+            navigator.serviceWorker.register('./firebase-messaging-sw.js', { updateViaCache: 'none' })
                 .then(reg => {
+                    activeSwRegistration = reg;
                     console.log('[App] Service Worker PWA registrado con éxito en el ámbito:', reg.scope);
-                    
-                    // Detectar actualizaciones automáticas de forma agresiva
+
+                    if (reg.waiting && navigator.serviceWorker.controller) {
+                        reg.waiting.postMessage({ type: 'SKIP_WAITING' });
+                    }
+
                     reg.onupdatefound = () => {
                         const installingWorker = reg.installing;
                         if (installingWorker) {
                             installingWorker.onstatechange = () => {
-                                if (installingWorker.state === 'installed') {
-                                    if (navigator.serviceWorker.controller) {
-                                        console.log('[App] Nueva versión disponible. Iniciando actualización agresiva...');
-                                        window.forceApplicationHardReset();
-                                    }
+                                if (installingWorker.state === 'installed' && navigator.serviceWorker.controller) {
+                                    console.log('[App] Nuevo Service Worker instalado. Aplicando actualización...');
+                                    installingWorker.postMessage({ type: 'SKIP_WAITING' });
+                                    window.forceApplicationHardReset({ preserveStorage: true, keepSwRegistration: true });
                                 }
                             };
                         }
                     };
+
+                    checkForAppUpdate(true);
                 })
                 .catch(err => {
                     console.error('[App] Error al registrar Service Worker PWA:', err);
+                    checkForAppUpdate(true);
                 });
         };
-        
+
         if (document.readyState === 'complete') {
             registerSW();
         } else {
             window.addEventListener('load', registerSW);
         }
+    } else {
+        checkForAppUpdate(true);
     }
+
+    // Revalidar versión cada vez que el dispositivo regresa a la app o cada 5 minutos
+    document.addEventListener('visibilitychange', () => {
+        if (document.visibilityState === 'visible') {
+            checkForAppUpdate(false);
+        }
+    });
+    window.addEventListener('focus', () => checkForAppUpdate(false));
+    setInterval(() => checkForAppUpdate(false), 5 * 60 * 1000);
 
     // Initialize theme toggle
     initThemeToggle();

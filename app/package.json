@@ -6,7 +6,7 @@
   "scripts": {
     "start": "node scripts/dev-server.js",
     "dev": "node scripts/dev.js",
-    "build": "npm run build-css",
+    "build": "npm run build-css && node scripts/stamp-version.js",
     "build-css": "tailwindcss -i ./src/styles/styles.css -o ./public/css/output.css --minify",
     "watch-css": "tailwindcss -i ./src/styles/styles.css -o ./public/css/output.css --watch",
     "check": "node scripts/check-syntax.js",
